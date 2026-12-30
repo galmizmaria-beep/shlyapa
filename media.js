@@ -131,3 +131,19 @@ async function compressImage(src){
 async function optimizeProjectImages(copy){let memo=new Map();async function visit(v){for(let k of Object.keys(v)){let x=v[k];if(typeof x==='string'&&/^data:image\//i.test(x)){if(!memo.has(x))memo.set(x,await compressImage(x));v[k]=memo.get(x);}else if(x&&typeof x==='object')await visit(x);}}await visit(copy);return copy;}
 
 async function readMedia(file){if(!/^(image\/(png|jpe?g|webp|gif|avif)|audio\/[a-z0-9.+-]+)$/i.test(file.type))throw Error('Формат файла не поддерживается. Используйте PNG, JPG, WebP, GIF или аудио.');if(file.size>35*1024*1024)throw Error('Файл слишком большой (максимум 35 МБ). Сожмите его перед загрузкой.');let v=await dataURL(file);if(!file.type.startsWith('image/'))return v;let img=new Image();img.src=v;try{await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error();}catch{throw Error('Изображение повреждено или не поддерживается браузером. Выберите другой файл.');}return compressImage(v);}
+
+// Validate all embedded media in imported projects, without altering the source.
+async function validateProjectMedia(project){
+ const seen=new Set(),items=[];
+ function visit(v,path){if(typeof v==='string'&&/^data:(image|audio)\//i.test(v)){if(!seen.has(v)){seen.add(v);items.push([v,path])}}else if(v&&typeof v==='object'){for(let k of Object.keys(v))visit(v[k],path+'.'+k)}}
+ visit(project,'Проект');
+ for(const [src,path] of items){
+  if(/^data:image\//i.test(src)){
+   try{if(!/^data:image\/(png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(src))throw Error();let img=new Image();img.src=src;await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error()}catch{throw Error('Повреждённое или неподдерживаемое изображение: '+path)}
+  }else{
+   if(!/^data:audio\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(src))throw Error('Повреждённое аудио: '+path);
+   await new Promise((resolve,reject)=>{let audio=new Audio(),timer;const finish=ok=>{clearTimeout(timer);audio.onloadedmetadata=null;audio.onerror=null;audio.removeAttribute('src');if(ok)resolve();else reject(Error('Повреждённое или неподдерживаемое аудио: '+path))};timer=setTimeout(()=>finish(false),7000);audio.onloadedmetadata=()=>finish(true);audio.onerror=()=>finish(false);audio.preload='metadata';audio.src=src})
+  }
+ }
+ return project;
+}
